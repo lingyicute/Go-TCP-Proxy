@@ -191,7 +191,11 @@ func Save(path string, cfg Config) error {
 		return fmt.Errorf("创建临时文件: %w", err)
 	}
 	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath) // 成功 rename 之后这里会因为文件不存在而静默失败
+	defer func() {
+		if tmpPath != "" {
+			os.Remove(tmpPath)
+		}
+	}()
 
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
@@ -207,6 +211,7 @@ func Save(path string, cfg Config) error {
 	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("保存配置文件到 %s: %w", path, err)
 	}
+	tmpPath = ""
 	return nil
 }
 
