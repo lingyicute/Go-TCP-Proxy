@@ -82,6 +82,7 @@ type Server struct {
 // 两端都记录下来，强制停机时才能把卡在 remote.Read 上的搬运 goroutine 也叫醒。
 type session struct {
 	client *net.TCPConn
+	remote *net.TCPConn // 拨号成功后设置，由 mu 保护
 
 	// 空闲计时，仅在启用 IdleTimeout 时使用。两个方向共用：任一方向有数据流动，整条会话就算活跃。
 	//
@@ -94,8 +95,7 @@ type session struct {
 	idleLogged atomic.Bool  // 两个方向可能同时判定空闲，日志只记一次
 
 	mu     sync.Mutex
-	remote *net.TCPConn // 拨号成功后设置
-	closed bool         // closeAll 已被调用
+	closed bool // closeAll 已被调用
 }
 
 // touch 记录会话刚刚活跃过。
