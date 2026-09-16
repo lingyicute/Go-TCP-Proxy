@@ -11,6 +11,26 @@ import (
 	"unicode/utf16"
 )
 
+func TestLoad_SurrogateEscapes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	load := func(value string) (Config, error) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(`{"socks_user":"a","socks_password":"`+value+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(path)
+	}
+	for _, value := range []string{`\uD800`, `\udfff`, `\ud800\u0041`, `\uDBFF\uD800`} {
+		if cfg, err := load(value); err == nil || cfg != Defaults {
+			t.Errorf("应拒绝 %s", value)
+		}
+	}
+	cfg, err := load(`\uD83d\uDD11\\uD800\ufffd`)
+	if err != nil || cfg.SocksPassword != `🔑\uD800�` {
+		t.Errorf("合法转义未原样解码: %q, %v", cfg.SocksPassword, err)
+	}
+}
+
 func TestSave_PreservesSymlinkLoop(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
 	if err := os.Symlink(FileName, path); err != nil {

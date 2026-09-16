@@ -76,9 +76,40 @@ func LoadWithRemote(path string) (Config, bool, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Defaults, false, fmt.Errorf("解析配置文件 %s: %w", path, err)
 	}
+	if !validSurrogateEscapes(data) {
+		return Defaults, false, fmt.Errorf("解析配置文件 %s: Unicode 转义不完整", path)
+	}
 	remoteSet := cfg.RemoteAddr != ""
 	cfg.FillDefaults()
 	return cfg, remoteSet, nil
+}
+
+// JSON 语法已由 Unmarshal 检查，但它会把孤立代理项静默替换为 U+FFFD。
+// 跳过普通转义（尤其是反斜杠本身），只检查真正的 Unicode 转义。
+func validSurrogateEscapes(data []byte) bool {
+	for {
+		i := bytes.IndexByte(data, '\\')
+		if i < 0 {
+			return true
+		}
+		data = data[i+1:]
+		if data[0] != 'u' {
+			data = data[1:]
+			continue
+		}
+		// 十六进制前两位转为小写：d8..db 后必须紧跟 dc..df，后者不能单独出现。
+		first := data[1] | 0x20
+		second := data[2] | 0x20
+		data = data[5:]
+		if first != 'd' || second < '8' {
+			continue
+		}
+		if second >= 'c' || len(data) < 6 || data[0] != '\\' || data[1] != 'u' ||
+			data[2]|0x20 != 'd' || data[3]|0x20 < 'c' {
+			return false
+		}
+		data = data[6:]
+	}
 }
 
 // read 读出 path 处的配置文件并统一成 UTF-8；文件不存在时返回 ErrNotFound。
