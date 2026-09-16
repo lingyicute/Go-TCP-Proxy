@@ -11,6 +11,21 @@ import (
 	"unicode/utf16"
 )
 
+func TestSave_PreservesSymlinkLoop(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	if err := os.Symlink(FileName, path); err != nil {
+		t.Skipf("无法创建符号链接: %v", err)
+	}
+	if err := Save(path, Defaults); err == nil {
+		t.Error("循环链接不应保存成功")
+	}
+	if info, err := os.Lstat(path); err != nil {
+		t.Fatal(err)
+	} else if info.Mode()&os.ModeSymlink == 0 {
+		t.Error("循环链接被替换")
+	}
+}
+
 func TestLoad_NotFound(t *testing.T) {
 	cfg, err := Load(filepath.Join(t.TempDir(), "missing.json"))
 	if !errors.Is(err, ErrNotFound) {

@@ -174,7 +174,10 @@ func Save(path string, cfg Config) error {
 
 	// 配置文件是符号链接时（dotfiles 仓库里常见的做法）写到它指向的文件：rename 换掉的是目录项，
 	// 直接对着 path 做会把链接本身换成一个普通文件，仓库里的那一份从此不再更新。
-	path = resolveSymlink(path)
+	path, err := resolveSymlink(path)
+	if err != nil {
+		return fmt.Errorf("解析配置路径: %w", err)
+	}
 
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -250,19 +253,21 @@ func (c Config) Validate() error {
 
 // resolveSymlink 解开 path 的符号链接链；即使目标文件或父目录尚未创建（悬空符号链接），
 // 也顺着链接找到最终应写入的路径，避免首次保存把符号链接覆盖成普通文件或因父目录是悬空链接而创建失败。
-func resolveSymlink(path string) string {
+func resolveSymlink(path string) (string, error) {
 	steps := 40
-	var resolve func(string) string
-	resolve = func(cur string) string {
-		for steps > 0 {
+	var resolve func(string) (string, error)
+	resolve = func(cur string) (string, error) {
+		for {
 			if target, err := filepath.EvalSymlinks(cur); err == nil {
-				return target
+				return target, nil
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return "", err
 			}
 			dir, base := filepath.Dir(cur), filepath.Base(cur)
 			if dir != cur {
-				rdir := resolve(dir)
-				if steps == 0 {
-					return path
+				rdir, err := resolve(dir)
+				if err != nil {
+					return "", err
 				}
 				if rdir != dir {
 					cur = filepath.Join(rdir, base)
@@ -270,8 +275,14 @@ func resolveSymlink(path string) string {
 				}
 			}
 			target, err := os.Readlink(cur)
+			if errors.Is(err, fs.ErrNotExist) {
+				return cur, nil
+			}
 			if err != nil {
-				return cur
+				return "", err
+			}
+			if steps == 0 {
+				return "", errors.New("配置路径中的符号链接过多")
 			}
 			steps--
 			if !filepath.IsAbs(target) {
@@ -279,7 +290,6 @@ func resolveSymlink(path string) string {
 			}
 			cur = filepath.Clean(target)
 		}
-		return path
 	}
 	return resolve(path)
 }
