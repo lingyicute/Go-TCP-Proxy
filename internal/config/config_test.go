@@ -60,7 +60,7 @@ func TestLoad_RejectsNonUTF8(t *testing.T) {
 
 // PowerShell 5 的 > / Out-File 默认写出带 BOM 的 UTF-16LE；BE 也一并支持。
 func TestLoad_AcceptsUTF16BOM(t *testing.T) {
-	text := `{"remote_addr":"db.internal:5432","socks_user":"alice","socks_password":"密码"}`
+	text := `{"remote_addr":"db.internal:5432","socks_user":"alice","socks_password":"密码🔑�"}`
 	units := utf16.Encode([]rune(text))
 	for _, tc := range []struct {
 		name  string
@@ -77,7 +77,7 @@ func TestLoad_AcceptsUTF16BOM(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.json")
 		os.WriteFile(path, data, 0o600)
 		cfg, err := Load(path)
-		if err != nil || cfg.RemoteAddr != "db.internal:5432" || cfg.SocksPassword != "密码" {
+		if err != nil || cfg.RemoteAddr != "db.internal:5432" || cfg.SocksPassword != "密码🔑�" {
 			t.Errorf("UTF-16%s 的配置应正常加载: cfg=%+v err=%v", tc.name, cfg, err)
 		}
 	}
@@ -387,6 +387,28 @@ func TestValidate_SchemePrefixGetsAHint(t *testing.T) {
 	for _, addr := range []string{"socks5://127.0.0.1:1080", "http://example.com", "ssh://[::1]:22"} {
 		if err := ValidateDialAddr(addr); err == nil || !strings.Contains(err.Error(), "协议前缀") {
 			t.Errorf("%q: 应指出多了协议前缀, 实际 %v", addr, err)
+		}
+	}
+}
+
+func TestLoad_RejectsBrokenUTF16(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	for _, order := range []binary.AppendByteOrder{binary.LittleEndian, binary.BigEndian} {
+		for _, units := range [][]uint16{{0xd800}, {0xdc00}, {0xd800, 'a'}, nil} {
+			data := order.AppendUint16(nil, 0xfeff)
+			text := append(utf16.Encode([]rune(`{"socks_user":"`)), units...)
+			for _, u := range append(text, '"', '}') {
+				data = order.AppendUint16(data, u)
+			}
+			if units == nil {
+				data = append(data, 0)
+			}
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if cfg, err := Load(path); err == nil || cfg != Defaults {
+				t.Errorf("%v %x: 应拒绝损坏的 UTF-16 配置", order, units)
+			}
 		}
 	}
 }

@@ -96,7 +96,10 @@ func read(path string) ([]byte, error) {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	// PowerShell 5 的 > 重定向和 Out-File 默认写的是带 BOM 的 UTF-16LE，encoding/json 只会报一句
 	// 让人摸不着头脑的 "invalid character 'ÿ'"。BOM 明确标出了编码，转成 UTF-8 再解析即可。
-	data = decodeUTF16(data)
+	data, ok := decodeUTF16(data)
+	if !ok {
+		return nil, fmt.Errorf("解析配置文件 %s: UTF-16 编码有误，请另存为 UTF-8", path)
+	}
 	// 到这里还不是合法 UTF-8，多半是记事本按 ANSI（中文 Windows 上即 GBK）保存的。encoding/json 遇到非法 UTF-8
 	// 不报错，只会悄悄换成 U+FFFD：中文的用户名、密码、网卡名就此变成另一串字符，之后只表现为认证或连接失败。
 	if !utf8.Valid(data) {
@@ -107,7 +110,7 @@ func read(path string) ([]byte, error) {
 }
 
 // decodeUTF16 把以 UTF-16 BOM（LE 或 BE）开头的数据转成 UTF-8；没有 BOM 时原样返回。
-func decodeUTF16(data []byte) []byte {
+func decodeUTF16(data []byte) ([]byte, bool) {
 	var order binary.ByteOrder
 	switch {
 	case bytes.HasPrefix(data, []byte{0xff, 0xfe}):
@@ -115,14 +118,30 @@ func decodeUTF16(data []byte) []byte {
 	case bytes.HasPrefix(data, []byte{0xfe, 0xff}):
 		order = binary.BigEndian
 	default:
-		return data
+		return data, true
 	}
 	data = data[2:]
-	units := make([]uint16, len(data)/2)
-	for i := range units {
-		units[i] = order.Uint16(data[2*i:])
+	if len(data)%2 != 0 {
+		return nil, false
 	}
-	return []byte(string(utf16.Decode(units)))
+	// utf16.Decode 会把孤立代理项替换成 U+FFFD。逐对校验，避免改写密码或误拒原文中的 U+FFFD。
+	out := make([]byte, 0, len(data))
+	for len(data) > 0 {
+		r := rune(order.Uint16(data))
+		data = data[2:]
+		if utf16.IsSurrogate(r) {
+			if len(data) == 0 {
+				return nil, false
+			}
+			r = utf16.DecodeRune(r, rune(order.Uint16(data)))
+			if r == utf8.RuneError {
+				return nil, false
+			}
+			data = data[2:]
+		}
+		out = utf8.AppendRune(out, r)
+	}
+	return out, true
 }
 
 // Save 把配置写入 path，必要时创建父目录（0700）。
