@@ -364,14 +364,15 @@ func resolveConfig(opts *options) (config.Config, string, error) {
 	// 4. 交互式确认
 	if interactive {
 		printBanner()
-		cfg.LocalAddr = promptValid(stdin, " 请输入本地监听地址和端口", cfg.LocalAddr, config.ValidateListenAddr)
-		cfg.RemoteAddr = promptValid(stdin, " 请输入远程目标服务地址和端口", cfg.RemoteAddr, config.ValidateRemoteAddr)
-		cfg.SocksAddr = promptValid(stdin, " 请输入 Socks5 代理地址和端口", cfg.SocksAddr, config.ValidateDialAddr)
+		cfg.LocalAddr, _ = promptValid(stdin, " 请输入本地监听地址和端口", cfg.LocalAddr, config.ValidateListenAddr)
+		var remoteEntered bool
+		cfg.RemoteAddr, remoteEntered = promptValid(stdin, " 请输入远程目标服务地址和端口", cfg.RemoteAddr, config.ValidateRemoteAddr)
+		cfg.SocksAddr, _ = promptValid(stdin, " 请输入 Socks5 代理地址和端口", cfg.SocksAddr, config.ValidateDialAddr)
 		// 认证用一个是/否问题开头：不需要认证的多数用户只多按一次回车；
 		// 回答"否"同时清掉以前保存的凭据，这也是交互模式下取消认证的方式。
 		if promptYesNo(stdin, " Socks5 代理是否需要用户名/密码认证", cfg.SocksUser != "" || cfg.SocksPassword != "") {
 			prevUser := cfg.SocksUser
-			cfg.SocksUser = promptValid(stdin, " 请输入 Socks5 代理用户名", cfg.SocksUser, config.ValidateSocksUser)
+			cfg.SocksUser, _ = promptValid(stdin, " 请输入 Socks5 代理用户名", cfg.SocksUser, config.ValidateSocksUser)
 			if cfg.SocksUser == "" {
 				// 只有标准输入提前结束才会走到这里：明确要求认证却没有用户名，
 				// 不能静默降级成"不认证"启动。
@@ -386,7 +387,7 @@ func resolveConfig(opts *options) (config.Config, string, error) {
 			cfg.SocksUser, cfg.SocksPassword = "", ""
 		}
 		fmt.Println()
-		if stdinEOF && !remoteFromFile && cfg.RemoteAddr == config.Defaults.RemoteAddr {
+		if stdinEOF && !remoteFromFile && !remoteEntered {
 			// 标准输入已经结束（没有 TTY 的容器 / 服务），又没有保存过的远程目标可以沿用
 			// （文件不存在、损坏后已经用默认值兜底，或者文件里没写 remote_addr）：此时"默认值"只剩占位符 example.com:80。
 			// 之前这里会静默地把流量转发到 example.com:80，并且把它写进配置文件变成以后的默认值。
@@ -461,8 +462,8 @@ func readLine(r *bufio.Reader) string {
 	return strings.TrimRight(line, "\r\n")
 }
 
-// prompt 打印提示并读取一行输入；空行或标准输入已结束时返回 defaultValue。
-func prompt(r *bufio.Reader, label, defaultValue string) string {
+// prompt 打印提示并读取一行输入；空行或标准输入已结束时返回 defaultValue。第二个返回值表示是否输入了非空内容。
+func prompt(r *bufio.Reader, label, defaultValue string) (string, bool) {
 	if defaultValue == "" {
 		// 没有可沿用的值（首次填写用户名）：空的 "[]" 只会让人以为直接回车也行。
 		fmt.Printf("%s: ", label)
@@ -470,18 +471,18 @@ func prompt(r *bufio.Reader, label, defaultValue string) string {
 		fmt.Printf("%s [%s]: ", label, defaultValue)
 	}
 	if line := strings.TrimSpace(readLine(r)); line != "" {
-		return line
+		return line, true
 	}
-	return defaultValue
+	return defaultValue, false
 }
 
 // promptValid 反复提问直到输入通过 validate；标准输入结束后不再重试，交给最终的 Validate 报错。
-func promptValid(r *bufio.Reader, label, defaultValue string, validate func(string) error) string {
+func promptValid(r *bufio.Reader, label, defaultValue string, validate func(string) error) (string, bool) {
 	for {
-		v := prompt(r, label, defaultValue)
+		v, entered := prompt(r, label, defaultValue)
 		err := validate(v)
 		if err == nil || stdinEOF {
-			return v
+			return v, entered
 		}
 		fmt.Printf(" ✗ %v，请重新输入。\n", err)
 	}

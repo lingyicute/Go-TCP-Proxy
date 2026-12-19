@@ -529,7 +529,7 @@ func TestPromptPassword_RetriesWhenTooLongAndReadsBuffered(t *testing.T) {
 		t.Fatal("bufio.Reader 已有预读数据时不应调用 readPassword")
 		return nil, nil
 	}
-	if u := prompt(stdin, "u", ""); u != "alice" {
+	if u, _ := prompt(stdin, "u", ""); u != "alice" {
 		t.Fatalf("u = %q", u)
 	}
 	if got := promptPassword(stdin, "p", ""); got != "pasted-pw" {
@@ -552,26 +552,26 @@ func TestVersionString(t *testing.T) {
 // 回归测试：旧实现每次提问都新建 bufio.Reader，管道输入的第二行会被吞掉并报 EOF。
 func TestPrompt_ReadsConsecutiveLinesFromOneReader(t *testing.T) {
 	useStdin(t, "first\n  second  \n\nlast-without-newline")
-	if got := prompt(stdin, "a", "d1"); got != "first" {
+	if got, _ := prompt(stdin, "a", "d1"); got != "first" {
 		t.Errorf("第 1 行: %q", got)
 	}
-	if got := prompt(stdin, "b", "d2"); got != "second" {
+	if got, _ := prompt(stdin, "b", "d2"); got != "second" {
 		t.Errorf("第 2 行应去掉首尾空白: %q", got)
 	}
-	if got := prompt(stdin, "c", "d3"); got != "d3" {
+	if got, _ := prompt(stdin, "c", "d3"); got != "d3" {
 		t.Errorf("空行应返回默认值: %q", got)
 	}
-	if got := prompt(stdin, "d", "d4"); got != "last-without-newline" {
+	if got, _ := prompt(stdin, "d", "d4"); got != "last-without-newline" {
 		t.Errorf("无换行的最后一行也应被读取: %q", got)
 	}
-	if got := prompt(stdin, "e", "d5"); got != "d5" || !stdinEOF {
+	if got, _ := prompt(stdin, "e", "d5"); got != "d5" || !stdinEOF {
 		t.Errorf("EOF 后应返回默认值并标记 stdinEOF: %q %v", got, stdinEOF)
 	}
 }
 
 func TestPromptValid_RetriesUntilValid(t *testing.T) {
 	useStdin(t, "nonsense\n:99999\nexample.com:22\n")
-	got := promptValid(stdin, "x", "default:1", config.ValidateDialAddr)
+	got, _ := promptValid(stdin, "x", "default:1", config.ValidateDialAddr)
 	if got != "example.com:22" {
 		t.Errorf("应跳过两个非法输入, 实际 %q", got)
 	}
@@ -580,7 +580,7 @@ func TestPromptValid_RetriesUntilValid(t *testing.T) {
 func TestPromptValid_StopsRetryingOnEOF(t *testing.T) {
 	useStdin(t, "")
 	done := make(chan string, 1)
-	go func() { done <- promptValid(stdin, "x", "invalid-default", config.ValidateDialAddr) }()
+	go func() { got, _ := promptValid(stdin, "x", "invalid-default", config.ValidateDialAddr); done <- got }()
 	select {
 	case got := <-done:
 		if got != "invalid-default" {
@@ -700,5 +700,17 @@ func TestSaveConfig_ExplicitDefaultRemote(t *testing.T) {
 		if err != nil || got != cfg {
 			t.Errorf("%s 补写目标后应能用 -y 启动: cfg=%+v err=%v", content, got, err)
 		}
+	}
+}
+
+func TestResolveConfig_PipedExplicitDefaultRemote(t *testing.T) {
+	for _, input := range []string{"\n", "\n  \n", "\nbad\n\n", "\n" + config.Defaults.RemoteAddr, "\nbad\n" + config.Defaults.RemoteAddr + "\n"} {
+		t.Run(input, func(t *testing.T) {
+			useStdin(t, input)
+			cfg, _, err := resolveConfig(mustParse(t, "-c", filepath.Join(t.TempDir(), "missing.json")))
+			if (err == nil) != strings.Contains(input, config.Defaults.RemoteAddr) || cfg.RemoteAddr != config.Defaults.RemoteAddr {
+				t.Errorf("应区分显式输入与占位符: cfg=%+v err=%v", cfg, err)
+			}
+		})
 	}
 }
