@@ -83,13 +83,15 @@ func TestLoad_AcceptsUTF16BOM(t *testing.T) {
 	}
 }
 
-// Load 回填占位符之后，调用方靠 RemoteAddrSet 分辨远程目标是不是文件自己写明的。
-func TestRemoteAddrSet(t *testing.T) {
+// Load 回填占位符之后，调用方靠第二个返回值 分辨远程目标是不是文件自己写明的。
+func TestLoadWithRemote(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	if RemoteAddrSet(path) {
+	if _, set, _ := LoadWithRemote(path); set {
 		t.Error("文件不存在时应返回 false")
 	}
 	for content, want := range map[string]bool{
+		`{"remote_addr":"example.com:80"}`:                     true,
+		`{"remote_addr":null}`:                                 false,
 		`{"remote_addr": "db.internal:5432"}`:                  true,
 		"\xef\xbb\xbf" + `{"remote_addr": "db.internal:5432"}`: true, // 和 Load 一样认 BOM
 		`{"remote_addr": ""}`:                                  false,
@@ -99,8 +101,8 @@ func TestRemoteAddrSet(t *testing.T) {
 		`{not json`:                                            false,
 	} {
 		os.WriteFile(path, []byte(content), 0o600)
-		if got := RemoteAddrSet(path); got != want {
-			t.Errorf("%q: RemoteAddrSet = %v, 期望 %v", content, got, want)
+		if _, got, _ := LoadWithRemote(path); got != want {
+			t.Errorf("%q: remoteSet = %v, 期望 %v", content, got, want)
 		}
 	}
 }

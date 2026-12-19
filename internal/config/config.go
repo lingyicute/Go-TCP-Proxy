@@ -62,31 +62,23 @@ func DefaultPath() (string, error) {
 // Load 读取 path 处的配置。文件不存在时返回 Defaults 和 ErrNotFound；
 // 文件存在但缺少的字段用 Defaults 回填，避免出现空地址。
 func Load(path string) (Config, error) {
-	data, err := read(path)
-	if err != nil {
-		return Defaults, err
-	}
-
-	cfg := Defaults
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return Defaults, fmt.Errorf("解析配置文件 %s: %w", path, err)
-	}
-	cfg.FillDefaults()
-	return cfg, nil
+	cfg, _, err := LoadWithRemote(path)
+	return cfg, err
 }
 
-// RemoteAddrSet 报告 path 处的配置文件是否自己写明了 remote_addr。Load 会用占位符 example.com:80 回填
-// 缺失或为空的字段，回填之后就分不出来了；键名敲错（"remote"、"remoteAddr"）时同样算没有写明。
-// 文件读不出来或解析失败时返回 false。
-func RemoteAddrSet(path string) bool {
+// LoadWithRemote 同时报告文件是否写明了远程目标。回填默认值前判断，避免两次读取拿到不同版本。
+func LoadWithRemote(path string) (Config, bool, error) {
 	data, err := read(path)
 	if err != nil {
-		return false
+		return Defaults, false, err
 	}
-	var raw struct {
-		RemoteAddr string `json:"remote_addr"`
+	var cfg Config
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return Defaults, false, fmt.Errorf("解析配置文件 %s: %w", path, err)
 	}
-	return json.Unmarshal(data, &raw) == nil && raw.RemoteAddr != ""
+	remoteSet := cfg.RemoteAddr != ""
+	cfg.FillDefaults()
+	return cfg, remoteSet, nil
 }
 
 // read 读出 path 处的配置文件并统一成 UTF-8；文件不存在时返回 ErrNotFound。

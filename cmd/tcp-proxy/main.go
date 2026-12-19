@@ -305,9 +305,9 @@ func resolveConfig(opts *options) (config.Config, string, error) {
 	}
 
 	// 2. 加载
-	cfg, loadErr := config.Defaults, config.ErrNotFound
+	cfg, remoteFromFile, loadErr := config.Defaults, false, config.ErrNotFound
 	if configPath != "" {
-		cfg, loadErr = config.Load(configPath)
+		cfg, remoteFromFile, loadErr = config.LoadWithRemote(configPath)
 	}
 	switch {
 	case loadErr == nil:
@@ -323,9 +323,6 @@ func resolveConfig(opts *options) (config.Config, string, error) {
 		// 非交互模式没有人能纠正错误值，直接失败比静默使用默认值更安全。
 		return cfg, "", loadErr
 	}
-
-	// Load 会用占位符 example.com:80 回填缺失的字段，回填之后就看不出远程目标是不是文件自己写明的了。
-	remoteFromFile := loadErr == nil && config.RemoteAddrSet(configPath)
 
 	// 3. 命令行参数覆盖配置文件（密码还可以来自环境变量，优先级：参数 > 环境变量 > 配置文件）
 	if opts.listenSet {
