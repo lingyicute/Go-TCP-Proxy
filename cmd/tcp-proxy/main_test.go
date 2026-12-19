@@ -684,3 +684,21 @@ func TestSocksIsSelf(t *testing.T) {
 		}
 	}
 }
+
+func TestSaveConfig_ExplicitDefaultRemote(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	for _, content := range []string{`{}`, `{"remote_addr":""}`, `{"remote_addr":null}`} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, _, err := resolveConfig(mustParse(t, "-c", path, "-r", config.Defaults.RemoteAddr))
+		if err != nil {
+			t.Fatal(err)
+		}
+		saveConfig(path, cfg)
+		got, _, err := resolveConfig(mustParse(t, "-c", path, "-y"))
+		if err != nil || got != cfg {
+			t.Errorf("%s 补写目标后应能用 -y 启动: cfg=%+v err=%v", content, got, err)
+		}
+	}
+}

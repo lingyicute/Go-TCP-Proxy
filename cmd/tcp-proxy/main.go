@@ -414,7 +414,8 @@ func resolveConfig(opts *options) (config.Config, string, error) {
 // 手动编辑时留下的排版会被抹掉，只读的配置（只读挂载、指向 /nix/store 的链接）则每次启动
 // 都要报一条保存失败的警告。
 func saveConfig(path string, cfg config.Config) {
-	if saved, err := config.Load(path); err == nil && saved == cfg {
+	// 即使目标与占位符相同，也要把缺失的 remote_addr 写回，供下次 -y 使用。
+	if saved, remoteSet, err := config.LoadWithRemote(path); err == nil && remoteSet && saved == cfg {
 		// 不重写也要守住 Save 一直保证的"只有本人可读"：手写的配置文件多半是 0644，里面可能有代理密码。
 		if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o077 != 0 {
 			os.Chmod(path, info.Mode().Perm()&^0o077)
