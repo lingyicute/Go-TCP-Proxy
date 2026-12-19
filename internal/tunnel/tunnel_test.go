@@ -870,6 +870,26 @@ func TestIdleTimeoutIsPerSessionNotPerDirection(t *testing.T) {
 	waitFor(t, "停止活动后会话被回收", func() bool { return srv.ActiveConns() == 0 })
 }
 
+// 反复跨过最初的读写期限，确认续期后不会漏写或重复发送。
+func TestIdleTimeoutRenewsDuringEcho(t *testing.T) {
+	const idle = 500 * time.Millisecond
+	_, ln := startTunnel(t, Options{RemoteAddr: echoServer(t), SocksAddr: newSocksServer(t).addr(), IdleTimeout: idle})
+	c := dialTCP(t, ln.Addr().String())
+	if err := c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var got [1]byte
+	for i := range byte(23) {
+		if _, err := c.Write([]byte{i}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(c, got[:]); err != nil || got[0] != i {
+			t.Fatalf("期望 %d，收到 %d: %v", i, got[0], err)
+		}
+		time.Sleep(idle / 10)
+	}
+}
+
 // 启用 IdleTimeout 后转发不再走 io.Copy，半关闭传播和大流量搬运必须保持正确。
 func TestIdleTimeoutPreservesHalfCloseAndData(t *testing.T) {
 	socks := newSocksServer(t)

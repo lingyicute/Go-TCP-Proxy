@@ -510,25 +510,27 @@ var copyBufPool = sync.Pool{
 	},
 }
 
-// copyWithIdleTimeout 是 io.Copy 的带空闲超时版本，用的是 net.Conn 文档推荐的做法：
-// 每次读写前把 deadline 重设为 "最近活跃时刻 + idle"。
-//
-// 空闲以整条会话为单位计算——两个方向任何一方搬运了数据都会刷新 ss.lastActive，
-// 所以"客户端一直在上传而服务端一直沉默"这类单向活跃的连接不会被误杀；
-// 某个方向的 deadline 到期时，若发现会话其实刚刚活跃过（另一方向有数据），
-// 就续期重试，只有两个方向都静默超过 idle 才返回 errIdleTimeout。
+// copyWithIdleTimeout 按整条会话计算空闲。最近活跃时刻只会前移，旧 deadline 最多提前唤醒，
+// 到期后再按最新活动续期即可，不必在每块数据上重置两个计时器。
 func copyWithIdleTimeout(ss *session, dst, src *net.TCPConn, idle time.Duration) error {
-	// stillActive 在 deadline 到期后判断是否只是本方向静默：是则续期重试，否则整条会话确实空闲。
-	stillActive := func(err error) bool {
-		return errors.Is(err, os.ErrDeadlineExceeded) && time.Since(ss.activeAt()) < idle
+	deadline := ss.activeAt().Add(idle)
+	if err := src.SetReadDeadline(deadline); err != nil {
+		return err
+	}
+	if err := dst.SetWriteDeadline(deadline); err != nil {
+		return err
+	}
+	renew := func(set func(time.Time) error) error {
+		next := ss.activeAt().Add(idle)
+		if !time.Now().Before(next) {
+			return errIdleTimeout
+		}
+		return set(next)
 	}
 	bp := copyBufPool.Get().(*[]byte)
 	defer copyBufPool.Put(bp)
 	buf := *bp
 	for {
-		if err := src.SetReadDeadline(ss.activeAt().Add(idle)); err != nil {
-			return err
-		}
 		n, rerr := src.Read(buf)
 		if n > 0 {
 			ss.touch()
@@ -536,29 +538,28 @@ func copyWithIdleTimeout(ss *session, dst, src *net.TCPConn, idle time.Duration)
 		// 写端同样受 idle 约束：对端 idle 时间内一个字节都没收走，也算空闲。
 		// Write 超时会返回已写入的字节数，续期后从断点继续，不会重复或丢失数据。
 		for off := 0; off < n; {
-			if err := dst.SetWriteDeadline(ss.activeAt().Add(idle)); err != nil {
-				return err
-			}
 			w, werr := dst.Write(buf[off:n])
 			off += w
 			if w > 0 {
 				ss.touch()
 			}
-			if werr == nil || stillActive(werr) {
-				continue
+			if werr != nil {
+				if !errors.Is(werr, os.ErrDeadlineExceeded) {
+					return werr
+				}
+				if err := renew(dst.SetWriteDeadline); err != nil {
+					return err
+				}
 			}
-			if errors.Is(werr, os.ErrDeadlineExceeded) {
-				return errIdleTimeout
-			}
-			return werr
 		}
 		switch {
-		case rerr == nil: // 继续搬下一块
+		case rerr == nil:
 		case errors.Is(rerr, io.EOF):
 			return nil
-		case stillActive(rerr): // 只是本方向静默，续期后重试
 		case errors.Is(rerr, os.ErrDeadlineExceeded):
-			return errIdleTimeout
+			if err := renew(src.SetReadDeadline); err != nil {
+				return err
+			}
 		default:
 			return rerr
 		}
