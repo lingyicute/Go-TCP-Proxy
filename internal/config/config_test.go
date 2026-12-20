@@ -447,3 +447,56 @@ func TestLoad_RejectsBrokenUTF16(t *testing.T) {
 		}
 	}
 }
+
+func TestSave_ResolveDirectoryLinkBeforeDotDot(t *testing.T) {
+	if os.PathSeparator != '/' {
+		t.Skip("需要 Unix 路径语义")
+	}
+	for _, viaLink := range []bool{false, true} {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "repo", "sub"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("repo/sub", filepath.Join(dir, "alias")); err != nil {
+			t.Skip(err)
+		}
+		const target = "alias/../config.json"
+		path := dir + "/" + target
+		if viaLink {
+			path = filepath.Join(dir, "link")
+			if err := os.Symlink(target, path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		other := filepath.Join(dir, FileName)
+		if err := os.WriteFile(other, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := Save(path, Defaults); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(other); err != nil || string(data) != "keep" {
+			t.Errorf("Save(%q) 改动了无关文件: %v", path, err)
+		}
+		if got, err := Load(path); err != nil || got != Defaults {
+			t.Errorf("Load(%q) = %+v, %v", path, got, err)
+		}
+	}
+}
+
+func TestSave_DotDotAfterMissingDirectory(t *testing.T) {
+	if os.PathSeparator != '/' {
+		t.Skip("需要 Unix 路径语义")
+	}
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink("missing/../config.json", link); err != nil {
+		t.Skip(err)
+	}
+	if err := Save(link, Defaults); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Save = %v, want ErrNotExist", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, FileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Stat = %v, want ErrNotExist", err)
+	}
+}

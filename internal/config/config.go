@@ -294,12 +294,26 @@ func resolveSymlink(path string) (string, error) {
 	var resolve func(string) (string, error)
 	resolve = func(cur string) (string, error) {
 		for {
-			if target, err := filepath.EvalSymlinks(cur); err == nil {
-				return target, nil
-			} else if !errors.Is(err, fs.ErrNotExist) {
+			resolved, err := filepath.EvalSymlinks(cur)
+			if err == nil {
+				return resolved, nil
+			}
+			if !errors.Is(err, fs.ErrNotExist) {
 				return "", err
 			}
-			dir, base := filepath.Dir(cur), filepath.Base(cur)
+			// Dir 和 Join 会提前折叠 alias/..，但 alias 可能链接到另一层目录。
+			// 保留原始路径，先解开父目录，再拼上最后一段。
+			prefix, base := filepath.Split(cur)
+			dir := prefix
+			if len(dir) > len(filepath.VolumeName(dir))+1 {
+				dir = dir[:len(dir)-1]
+			} else {
+				dir = filepath.Dir(cur)
+			}
+			if base == ".." {
+				// EvalSymlinks 已失败，不能越过不存在的目录写到别处。
+				return "", err
+			}
 			if dir != cur {
 				rdir, err := resolve(dir)
 				if err != nil {
@@ -322,9 +336,9 @@ func resolveSymlink(path string) (string, error) {
 			}
 			steps--
 			if !filepath.IsAbs(target) {
-				target = filepath.Join(dir, target)
+				target = prefix + target
 			}
-			cur = filepath.Clean(target)
+			cur = target
 		}
 	}
 	return resolve(path)
