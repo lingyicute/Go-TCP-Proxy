@@ -23,3 +23,10 @@ func BenchmarkTrackSession(b *testing.B) {
 		s.wg.Done()
 	}
 }
+
+func BenchmarkCopyBufferAllocation(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = copyBufPool.New()
+	}
+}

@@ -498,19 +498,19 @@ func (r tcpReader) Read(p []byte) (int, error)  { return r.c.Read(p) }
 func (w tcpWriter) Write(p []byte) (int, error) { return w.c.Write(p) }
 
 func copyPooled(dst, src *net.TCPConn) error {
-	bp := copyBufPool.Get().(*[]byte)
+	bp := copyBufPool.Get().(*copyBuffer)
 	defer copyBufPool.Put(bp)
-	_, err := io.CopyBuffer(tcpWriter{dst}, tcpReader{src}, *bp)
+	_, err := io.CopyBuffer(tcpWriter{dst}, tcpReader{src}, bp[:])
 	return err
 }
+
+// 池中直接存数组指针，避免为切片头再分配一次。
+type copyBuffer [32 * 1024]byte
 
 // copyBufPool 复用用户态转发的 32 KiB 搬运缓冲区（IdleTimeout 路径与非 Linux 默认路径共用）：
 // 每条会话两个方向各要一块，短连接多的场景下每次都 make 会给 GC 带来可观的压力。存指针以免 Put 时发生额外分配。
 var copyBufPool = sync.Pool{
-	New: func() any {
-		b := make([]byte, 32*1024)
-		return &b
-	},
+	New: func() any { return new(copyBuffer) },
 }
 
 // copyWithIdleTimeout 按整条会话计算空闲。最近活跃时刻只会前移，旧 deadline 最多提前唤醒，
@@ -530,9 +530,9 @@ func copyWithIdleTimeout(ss *session, dst, src *net.TCPConn, idle time.Duration)
 		}
 		return set(next)
 	}
-	bp := copyBufPool.Get().(*[]byte)
+	bp := copyBufPool.Get().(*copyBuffer)
 	defer copyBufPool.Put(bp)
-	buf := *bp
+	buf := bp[:]
 	for {
 		n, rerr := src.Read(buf)
 		if n > 0 {
