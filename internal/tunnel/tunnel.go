@@ -353,7 +353,7 @@ func (s *Server) track(c *net.TCPConn) (*session, bool) {
 	if s.closed {
 		return nil, false
 	}
-	ss := &session{client: c, start: time.Now()}
+	ss := &session{client: c}
 	s.sessions[ss] = struct{}{}
 	s.wg.Add(1)
 	return ss, true
@@ -390,7 +390,10 @@ func (s *Server) handle(ss *session) {
 	}
 	s.logger.Printf("客户端 %s 已通过代理连接到 %s", peer, s.opts.RemoteAddr)
 
-	ss.touch() // 空闲计时从隧道打通开始
+	// 隧道打通后才开始计时；lastActive 的零值正好表示此刻。
+	if s.opts.IdleTimeout > 0 {
+		ss.start = time.Now()
+	}
 	// 只为一个方向另起 goroutine，另一个方向就在当前 goroutine 里搬：
 	// 两个方向各起一个的话，当前 goroutine 除了等它们结束什么都不做，每条会话白白多占一个栈。
 	done := make(chan struct{})
